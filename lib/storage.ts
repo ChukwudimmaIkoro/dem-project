@@ -3,6 +3,20 @@ import { AppState, UserProfile, ThreeDayPlan } from '@/types';
 const STORAGE_KEY = 'dem-app-state';
 const ENERGY_MODAL_KEY = 'dem-energy-modal-shown';
 const AI_CACHE_KEY = 'dem-ai-cache';
+const RETURNING_USER_KEY = 'dem-returning-user';
+
+// Set once on first successful sign-in/sign-up and never cleared (not even by
+// clearAppState on sign-out) — lets the auth screen default to Sign In instead of
+// Sign Up when this device has an account history, rather than always assuming new.
+export function markReturningUser(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(RETURNING_USER_KEY, 'true');
+}
+
+export function isReturningUser(): boolean {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem(RETURNING_USER_KEY) === 'true';
+}
 
 export interface CachedRecipe {
   name: string;

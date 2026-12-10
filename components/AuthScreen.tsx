@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, Lock, User, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { isReturningUser } from '@/lib/storage';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import Mascot from './Mascot';
 
@@ -23,7 +24,7 @@ function validatePassword(pw: string): string | null {
 }
 
 export default function AuthScreen({ onAuth }: AuthScreenProps) {
-  const [mode,        setMode]        = useState<Mode>('signup');
+  const [mode,        setMode]        = useState<Mode>(() => isReturningUser() ? 'signin' : 'signup');
   const [name,        setName]        = useState('');
   const [email,       setEmail]       = useState('');
   const [password,    setPassword]    = useState('');

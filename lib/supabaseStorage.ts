@@ -162,20 +162,28 @@ async function setCachedValue(key: string, value: object, planId?: string): Prom
   }, { onConflict: 'user_id,cache_key' });
 }
 
-export async function getCloudCachedRecipe(dayNumber: number, mealType: string): Promise<CachedRecipe | null> {
-  return getCachedValue<CachedRecipe>(`recipe-${dayNumber}-${mealType}`);
+// Recipe/insight cache keys are scoped by planId so a cached recipe from an old
+// (expired or completed) plan never leaks into a new plan that happens to reuse the
+// same dayNumber — e.g. returning after weeks of inactivity, where a fresh plan's
+// "Day 1 breakfast" would otherwise show a stale cached recipe from the old plan.
+// Exercise coaching is intentionally NOT plan-scoped: it's generic advice keyed by
+// exercise + energy level, not tied to any specific day's ingredient pool, so reusing
+// it across plans is correct and saves a treat.
+
+export async function getCloudCachedRecipe(planId: string, dayNumber: number, mealType: string): Promise<CachedRecipe | null> {
+  return getCachedValue<CachedRecipe>(`recipe-${planId}-${dayNumber}-${mealType}`);
 }
 
-export async function setCloudCachedRecipe(dayNumber: number, mealType: string, recipe: CachedRecipe): Promise<void> {
-  return setCachedValue(`recipe-${dayNumber}-${mealType}`, recipe);
+export async function setCloudCachedRecipe(planId: string, dayNumber: number, mealType: string, recipe: CachedRecipe): Promise<void> {
+  return setCachedValue(`recipe-${planId}-${dayNumber}-${mealType}`, recipe, planId);
 }
 
-export async function getCloudCachedInsight(dayNumber: number): Promise<CachedInsight | null> {
-  return getCachedValue<CachedInsight>(`insight-${dayNumber}`);
+export async function getCloudCachedInsight(planId: string, dayNumber: number): Promise<CachedInsight | null> {
+  return getCachedValue<CachedInsight>(`insight-${planId}-${dayNumber}`);
 }
 
-export async function setCloudCachedInsight(dayNumber: number, insight: CachedInsight): Promise<void> {
-  return setCachedValue(`insight-${dayNumber}`, insight);
+export async function setCloudCachedInsight(planId: string, dayNumber: number, insight: CachedInsight): Promise<void> {
+  return setCachedValue(`insight-${planId}-${dayNumber}`, insight, planId);
 }
 
 export async function getCloudCachedExercise(exerciseId: string, energyLevel: string): Promise<CachedExerciseCoach | null> {

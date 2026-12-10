@@ -13,6 +13,7 @@ interface AIRecipeCardProps {
   mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   energyLevel: 'low' | 'medium' | 'high';
   dayNumber: number;
+  planId: string;
   userName?: string;
   locked?: boolean;
   onLoaded?: () => void;
@@ -31,7 +32,7 @@ const ENERGY_ACCENT: Record<string, { color: string; shadow: string }> = {
   low:    { color: '#3b82f6', shadow: '#1d4ed8' },
 };
 
-export default function AIRecipeCard({ foods, mealType, energyLevel, dayNumber, userName, locked, onLoaded }: AIRecipeCardProps) {
+export default function AIRecipeCard({ foods, mealType, energyLevel, dayNumber, planId, userName, locked, onLoaded }: AIRecipeCardProps) {
   const [recipe, setRecipe]   = useState<CachedRecipe | null>(null);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -45,10 +46,10 @@ export default function AIRecipeCard({ foods, mealType, energyLevel, dayNumber, 
     const local = getCachedRecipe(dayNumber, mealType);
     if (local) { setRecipe(local); return; }
     // Fall back to cloud cache (cross-device sync)
-    getCloudCachedRecipe(dayNumber, mealType).then(cloud => {
+    getCloudCachedRecipe(planId, dayNumber, mealType).then(cloud => {
       if (cloud) { setRecipe(cloud); setCachedRecipe(dayNumber, mealType, cloud); }
     }).catch(() => {});
-  }, [dayNumber, mealType]);
+  }, [dayNumber, mealType, planId]);
 
   useEffect(() => {
     const refresh = () => setTreatsLeft(getTreatsRemainingToday());
@@ -77,7 +78,7 @@ export default function AIRecipeCard({ foods, mealType, energyLevel, dayNumber, 
         setTreatsLeft(getTreatsRemainingToday());
         setRecipe(data.recipe);
         setCachedRecipe(dayNumber, mealType, data.recipe);
-        setCloudCachedRecipe(dayNumber, mealType, data.recipe).catch(() => {});
+        setCloudCachedRecipe(planId, dayNumber, mealType, data.recipe).catch(() => {});
         incrementUserStat('totalRecipesGenerated');
         setExpanded(true);
         onLoaded?.();

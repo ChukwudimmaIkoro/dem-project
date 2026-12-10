@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
-import { loadAppState, saveUserProfile, saveCurrentPlan, clearAppState } from '@/lib/storage';
+import { loadAppState, saveUserProfile, saveCurrentPlan, clearAppState, markReturningUser } from '@/lib/storage';
 import { loadUserProfile, loadActivePlan, loadPantryFromCloud, loadTreatsFromCloud, syncTreats, syncUserProfile } from '@/lib/supabaseStorage';
 import { savePantry } from '@/lib/pantry';
 import { restoreTreatsFromCloud, clearTreatsLocally } from '@/lib/thinkyTreats';
@@ -35,6 +35,7 @@ export default function Home() {
   // Called on every successful auth (sign-in, sign-up, session restore).
   const bootstrap = useCallback(async (user: User) => {
     setAuthUser(user);
+    markReturningUser();
 
     // Restore cloud data → localStorage. Use allSettled so a Supabase hiccup on one
     // call doesn't block the others or leave the user stuck on the loading screen.

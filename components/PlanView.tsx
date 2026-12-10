@@ -245,13 +245,20 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
     return () => window.removeEventListener('treat-consumed', onTreatConsumed);
   }, []);
 
-  // Native: request notification permissions + schedule on mount; reschedule on app resume
+  // Native: request notification permissions + schedule on mount; reschedule on app resume.
+  // Also clears any loading flag left stuck by a network call that was in-flight when the
+  // app got suspended (e.g. tapping "Upgrade" or "Manage subscription" right before
+  // backgrounding) — otherwise the button is stuck showing "Opening checkout…" forever,
+  // only recoverable by a full force-quit.
   useEffect(() => {
     setupNotifications();
     let cleanup: (() => void) | undefined;
     import('@capacitor/app').then(({ App }) => {
       const handle = App.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) scheduleNotifications();
+        if (isActive) {
+          scheduleNotifications();
+          setCheckoutLoading(null);
+        }
       });
       cleanup = () => { handle.then(h => h.remove()); };
     }).catch(() => {});
@@ -265,7 +272,15 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
     window.history.replaceState({}, '', window.location.pathname);
 
     const syncTier = async () => {
-      const { data: { user: authUser } } = await supabase.auth.getUser();
+      // Returning from the Stripe redirect is effectively a cold page load — the
+      // Supabase client may still be rehydrating its session from storage, so retry
+      // briefly instead of giving up on the first null (which would silently drop
+      // the tier sync even though the checkout itself succeeded).
+      let authUser = (await supabase.auth.getUser()).data.user;
+      for (let attempt = 0; !authUser && attempt < 3; attempt++) {
+        await new Promise(r => setTimeout(r, 600));
+        authUser = (await supabase.auth.getUser()).data.user;
+      }
       if (!authUser) return;
 
       const res = await fetch('/api/stripe/sync-tier', {
@@ -1657,6 +1672,7 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
               <DietView
                 key={`diet-${currentDay.dayNumber}-${currentDay.energyLevel}`}
                 day={currentDay}
+                planId={plan.id}
                 isCompleted={currentDay.completed.diet}
                 onToggle={() => toggleTask('diet')}
                 userName={userName}
@@ -1957,10 +1973,10 @@ function DevPanel({
 
 // ─── Diet view ───────────────────────────────────────────────────────────────────
 
-function DietView({ day, isCompleted, onToggle, userName, userFoods, accentColor, onEditPrefs, isPastDay, onAILoaded,
+function DietView({ day, planId, isCompleted, onToggle, userName, userFoods, accentColor, onEditPrefs, isPastDay, onAILoaded,
   pantryBreakfast = [], pantryLunch = [], pantryDinner = [], pantrySnack = [], onOpenPantry,
 }: {
-  day: DayPlan; isCompleted: boolean; onToggle: () => void;
+  day: DayPlan; planId: string; isCompleted: boolean; onToggle: () => void;
   userName?: string; userFoods: string[]; accentColor: string; onEditPrefs: () => void;
   isPastDay?: boolean; onAILoaded?: () => void;
   pantryBreakfast?: string[]; pantryLunch?: string[]; pantryDinner?: string[]; pantrySnack?: string[];
@@ -2031,17 +2047,17 @@ function DietView({ day, isCompleted, onToggle, userName, userFoods, accentColor
 
       <MealSectionShuffleable title="Breakfast" items={meals.breakfast} pantryItems={pantryBreakfast} Icon={Sunrise}
         mealKey="breakfast" spinning={spinning === 'breakfast'} onShuffle={() => shuffleMeal('breakfast')}
-        dayNumber={day.dayNumber} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
+        dayNumber={day.dayNumber} planId={planId} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
       <MealSectionShuffleable title="Lunch" items={meals.lunch} pantryItems={pantryLunch} Icon={Sun}
         mealKey="lunch" spinning={spinning === 'lunch'} onShuffle={() => shuffleMeal('lunch')}
-        dayNumber={day.dayNumber} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
+        dayNumber={day.dayNumber} planId={planId} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
       <MealSectionShuffleable title="Dinner" items={meals.dinner} pantryItems={pantryDinner} Icon={Moon}
         mealKey="dinner" spinning={spinning === 'dinner'} onShuffle={() => shuffleMeal('dinner')}
-        dayNumber={day.dayNumber} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
+        dayNumber={day.dayNumber} planId={planId} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
       {(meals.snack && meals.snack.length > 0 || pantrySnack.length > 0) && (
         <MealSectionShuffleable title="Snack" items={meals.snack ?? []} pantryItems={pantrySnack} Icon={Coffee}
           mealKey="snack" spinning={spinning === 'snack'} onShuffle={() => shuffleMeal('snack')}
-          dayNumber={day.dayNumber} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
+          dayNumber={day.dayNumber} planId={planId} energyLevel={day.energyLevel} userName={userName} isPastDay={isPastDay} onAILoaded={onAILoaded} accentColor={accentColor} />
       )}
     </Card>
   );
@@ -2069,12 +2085,12 @@ function buildDisplaySet(
   return pool.slice(0, items.length);
 }
 
-function MealSectionShuffleable({ title, items, pantryItems = [], Icon, mealKey, spinning, onShuffle, dayNumber, energyLevel, userName, isPastDay, onAILoaded, accentColor }: {
+function MealSectionShuffleable({ title, items, pantryItems = [], Icon, mealKey, spinning, onShuffle, dayNumber, planId, energyLevel, userName, isPastDay, onAILoaded, accentColor }: {
   title: string; items: string[]; pantryItems?: string[]; Icon: LucideIcon;
   mealKey: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   spinning: boolean; onShuffle: () => void;
   isPastDay?: boolean; onAILoaded?: () => void;
-  dayNumber: number; energyLevel: EnergyLevel; userName?: string; accentColor?: string;
+  dayNumber: number; planId: string; energyLevel: EnergyLevel; userName?: string; accentColor?: string;
 }) {
   const [displaySet, setDisplaySet] = useState(() =>
     buildDisplaySet(items, pantryItems, getPantryHighlight()),
@@ -2090,7 +2106,7 @@ function MealSectionShuffleable({ title, items, pantryItems = [], Icon, mealKey,
   return (
     <div className="mb-3">
       <AIRecipeCard foods={allFoods} mealType={mealKey}
-        energyLevel={energyLevel} dayNumber={dayNumber} userName={userName} locked={isPastDay} onLoaded={onAILoaded} />
+        energyLevel={energyLevel} dayNumber={dayNumber} planId={planId} userName={userName} locked={isPastDay} onLoaded={onAILoaded} />
       <div className="bg-gray-50 p-3 rounded-2xl">
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-1.5">

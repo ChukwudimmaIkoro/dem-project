@@ -59,20 +59,38 @@ export function savePantry(items: PantryItem[]): void {
 
 // ─── Non-food / inappropriate input guard ────────────────────────────────────
 // Pantry items are free text and get inserted directly into the AI recipe prompt
-// as "available ingredients" — reject obvious non-food or unethical entries here
-// so the recipe prompt never even sees them (the prompt itself also ignores
-// anything non-food as a second layer, see app/api/ai-meal/route.ts).
+// as "available ingredients" — reject obvious non-food, profane, or unethical entries
+// here so the recipe prompt never even sees them (the prompt itself also ignores
+// anything non-food as a second layer, see app/api/ai-meal/route.ts). This is a
+// blocklist, not a true food-recognition check — it will never catch everything
+// (creative misspellings, leetspeak, terms not listed). The prompt-level instruction
+// is the actual robust backstop; this just gives immediate, free feedback on the
+// obvious cases before they ever reach the AI.
 const BLOCKED_PANTRY_TERMS = [
+  // Non-food objects/materials
   'pencil', 'eraser', 'lead', 'crayon', 'marker', 'pen', 'paper', 'glue', 'staple',
   'plastic', 'metal', 'glass', 'rock', 'rubber', 'battery', 'soap', 'detergent', 'bleach',
+  // Body parts / human remains / bodily fluids & waste
   'body part', 'corpse', 'cadaver', 'human', 'blood', 'organ', 'flesh', 'bone',
+  'butt', 'ass', 'poop', 'crap', 'shit', 'turd', 'feces', 'pee', 'piss', 'urine',
+  'vomit', 'puke', 'snot', 'mucus', 'phlegm', 'boogers', 'sperm', 'semen', 'genital',
+  'penis', 'vagina', 'testicle', 'nipple', 'anus', 'rectum',
+  // Harmful substances
   'poison', 'drug', 'pill', 'medication', 'chemical',
+  // Common profanity/slurs (kept minimal — the prompt-level filter is the real backstop)
+  'fuck', 'bitch', 'cunt', 'dick', 'cock', 'whore', 'slut', 'nigger', 'faggot', 'retard',
 ];
 
 export function isBlockedPantryItem(name: string): boolean {
   const lower = name.trim().toLowerCase();
   if (!lower) return false;
-  return BLOCKED_PANTRY_TERMS.some(term => lower.includes(term));
+  return BLOCKED_PANTRY_TERMS.some(term => {
+    // Multi-word phrases ("body part") are safe as plain substrings — real food names
+    // don't collide with them. Single words need a word-boundary match, otherwise
+    // "butt"/"ass"/"cock" would wrongly flag "butter"/"bass"/"cocktail"/"coconut".
+    if (term.includes(' ')) return lower.includes(term);
+    return new RegExp(`\\b${term}\\b`).test(lower);
+  });
 }
 
 export function addPantryItem(name: string, mealTypes: MealType[]): PantryItem[] {
