@@ -21,6 +21,7 @@ import {
 } from '@/lib/planGenerator';
 import { DEV_MODE } from '@/lib/devMode';
 import { isPrelaunchTester } from '@/lib/prelaunchGate';
+import { validatePassword } from '@/lib/validation';
 import { ENERGY_CONFIG } from './Mascot';
 import { Button } from './Button';
 import { Card } from './Card';
@@ -626,7 +627,8 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
   };
 
   const handleSavePassword = async () => {
-    if (newPassword.length < 8) { showAccountToast('Password must be at least 8 characters.', false); return; }
+    const pwError = validatePassword(newPassword);
+    if (pwError) { showAccountToast(pwError, false); return; }
     if (newPassword !== confirmPassword) { showAccountToast('Passwords do not match.', false); return; }
     setPwLoading(true);
     const { error } = await supabase.auth.updateUser({ password: newPassword });
@@ -974,10 +976,13 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
                         type="password"
                         value={newPassword}
                         onChange={e => setNewPassword(e.target.value)}
-                        placeholder="New password (min 6 chars)"
+                        placeholder="New password"
                         className="w-full rounded-xl px-3 py-2.5 text-sm text-gray-800 bg-white border-2 outline-none"
                         style={{ borderColor: theme.accent }}
                       />
+                      <p className="text-[11px] text-gray-400 ml-1">
+                        8+ chars, uppercase, lowercase, number, special character
+                      </p>
                       <input
                         type="password"
                         value={confirmPassword}

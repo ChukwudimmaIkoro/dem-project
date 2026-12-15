@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Mail, Lock, User, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { isReturningUser } from '@/lib/storage';
+import { validatePassword } from '@/lib/validation';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import Mascot from './Mascot';
 
@@ -14,15 +15,6 @@ interface AuthScreenProps {
 
 type Mode = 'signin' | 'signup';
 
-function validatePassword(pw: string): string | null {
-  if (pw.length < 8)            return 'Password must be at least 8 characters';
-  if (!/[A-Z]/.test(pw))        return 'Must include an uppercase letter';
-  if (!/[a-z]/.test(pw))        return 'Must include a lowercase letter';
-  if (!/[0-9]/.test(pw))        return 'Must include a number';
-  if (!/[^A-Za-z0-9]/.test(pw)) return 'Must include a special character (!@#$%^&* etc.)';
-  return null;
-}
-
 export default function AuthScreen({ onAuth }: AuthScreenProps) {
   const [mode,        setMode]        = useState<Mode>(() => isReturningUser() ? 'signin' : 'signup');
   const [name,        setName]        = useState('');
@@ -31,6 +23,14 @@ export default function AuthScreen({ onAuth }: AuthScreenProps) {
   const [loading,     setLoading]     = useState(false);
   const [error,       setError]       = useState('');
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [resent, setResent] = useState(false);
+
+  const handleResend = async () => {
+    if (!pendingEmail) return;
+    setResent(false);
+    await supabase.auth.resend({ type: 'signup', email: pendingEmail });
+    setResent(true);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,6 +44,26 @@ export default function AuthScreen({ onAuth }: AuthScreenProps) {
     setLoading(true);
     try {
       if (mode === 'signup') {
+        // Check first so re-attempting signup with an email that's already
+        // pending confirmation doesn't silently fire off a second confirmation
+        // email — just show the pending screen again (with an explicit resend option).
+        const checkRes = await fetch('/api/auth/check-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        if (checkRes.ok) {
+          const check = await checkRes.json();
+          if (check.exists && check.confirmed) {
+            setError('An account with this email already exists. Try signing in instead.');
+            return;
+          }
+          if (check.exists && !check.confirmed) {
+            setPendingEmail(email);
+            return;
+          }
+        }
+
         const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password,
@@ -113,8 +133,14 @@ export default function AuthScreen({ onAuth }: AuthScreenProps) {
             Click the link in that email to activate your account and jump into Dem.
           </p>
           <button
-            onClick={() => { setPendingEmail(null); setMode('signin'); setPassword(''); }}
-            className="mt-6 text-xs text-dem-green-600 font-bold underline underline-offset-2"
+            onClick={handleResend}
+            className="mt-5 text-xs text-gray-400 font-bold underline underline-offset-2"
+          >
+            {resent ? 'Sent! Check your inbox again' : "Didn't get it? Resend"}
+          </button>
+          <button
+            onClick={() => { setPendingEmail(null); setMode('signin'); setPassword(''); setResent(false); }}
+            className="block mx-auto mt-3 text-xs text-dem-green-600 font-bold underline underline-offset-2"
           >
             Already confirmed? Sign in
           </button>
