@@ -37,6 +37,7 @@ ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS total_exercise_tips_generated
 ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
 ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS has_ever_subscribed BOOLEAN DEFAULT FALSE;
 ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS has_waitlisted BOOLEAN DEFAULT FALSE;
+ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 ALTER TABLE user_profiles ENABLE ROW LEVEL SECURITY;
 
@@ -61,6 +62,9 @@ CREATE TABLE IF NOT EXISTS user_plans (
   is_active  BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Run on existing databases that predate this column:
+ALTER TABLE user_plans ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS user_plans_user_id_idx ON user_plans (user_id);
 CREATE INDEX IF NOT EXISTS user_plans_active_idx  ON user_plans (user_id, is_active);
@@ -142,3 +146,25 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION handle_new_user();
+
+-- Auto-bump updated_at on every row update — multi-device sync (PlanView/page.tsx
+-- bootstrap merge) compares this against the local copy's cached updated_at to decide
+-- which side is newer, instead of blindly trusting whichever device wrote last.
+
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS user_profiles_set_updated_at ON user_profiles;
+CREATE TRIGGER user_profiles_set_updated_at
+  BEFORE UPDATE ON user_profiles
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+DROP TRIGGER IF EXISTS user_plans_set_updated_at ON user_plans;
+CREATE TRIGGER user_plans_set_updated_at
+  BEFORE UPDATE ON user_plans
+  FOR EACH ROW EXECUTE FUNCTION set_updated_at();

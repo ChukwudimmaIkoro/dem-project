@@ -67,6 +67,7 @@ export interface UserProfile {
   totalRecipesGenerated?: number;
   totalExerciseTipsGenerated?: number;
   createdAt: string;
+  updatedAt?: string;               // server-assigned recency timestamp — used to resolve multi-device sync conflicts, never set by client logic
 }
 
 // Plan Data:
@@ -124,6 +125,7 @@ export interface ThreeDayPlan {
   historicalStreak: number;               // total completed plan cycles
   carryOverStreak: number;                // total days carried over from all previous plans (for display)
   dummyCurrency: number;                  // placeholder for future monetization
+  updatedAt?: string;                     // server-assigned recency timestamp — used to resolve multi-device sync conflicts, never set by client logic
 }
 
 // App State:

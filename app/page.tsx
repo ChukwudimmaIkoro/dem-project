@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
 import { loadAppState, saveUserProfile, saveCurrentPlan, clearAppState, markReturningUser } from '@/lib/storage';
-import { loadUserProfile, loadActivePlan, loadPantryFromCloud, loadTreatsFromCloud, syncTreats, syncUserProfile } from '@/lib/supabaseStorage';
+import { loadUserProfile, loadActivePlan, loadPantryFromCloud, loadTreatsFromCloud, syncTreats, syncUserProfile, syncPlan } from '@/lib/supabaseStorage';
 import { savePantry } from '@/lib/pantry';
 import { restoreTreatsFromCloud, clearTreatsLocally } from '@/lib/thinkyTreats';
 import { restoreTutorialsSeen } from '@/hooks/useTutorial';
@@ -50,16 +50,41 @@ export default function Home() {
     const cloudPlan   = planResult.status   === 'fulfilled' ? planResult.value   : null;
     const cloudPantry = pantryResult.status === 'fulfilled' ? pantryResult.value : null;
     const cloudTreats = treatsResult.status === 'fulfilled' ? treatsResult.value : null;
+
+    // Multi-device merge: pick whichever side (local cache vs. cloud) actually has
+    // the more recent update_at timestamp instead of always trusting the cloud —
+    // otherwise a device that's behind (e.g. was never signed out, or was reopened
+    // after another device pushed newer changes) can silently clobber newer progress.
     if (cloudUser) {
       const localState = loadAppState();
-      const localStreak = localState.user?.longestStreak ?? 0;
-      const cloudStreak = cloudUser.longestStreak ?? 0;
-      const mergedUser = { ...cloudUser, longestStreak: Math.max(cloudStreak, localStreak) };
+      const localUser = localState.user;
+      const cloudTime = cloudUser.updatedAt ? new Date(cloudUser.updatedAt).getTime() : 0;
+      const localTime = localUser?.updatedAt ? new Date(localUser.updatedAt).getTime() : 0;
+      const localIsNewer = !!localUser && localTime > cloudTime;
+      const mergedUser = {
+        ...(localIsNewer ? localUser! : cloudUser),
+        // Streaks are monotonic ratchets — never let a recency pick lose progress
+        longestStreak:    Math.max(cloudUser.longestStreak ?? 0,    localUser?.longestStreak ?? 0),
+        historicalStreak: Math.max(cloudUser.historicalStreak ?? 0, localUser?.historicalStreak ?? 0),
+      };
       saveUserProfile(mergedUser);
-      // Push merged streak back to cloud if local was higher (e.g. after Supabase pause)
-      if (localStreak > cloudStreak) syncUserProfile(mergedUser).catch(() => {});
+      // Push back up if local won, or a ratcheted streak advanced past what the cloud had
+      const streakAdvanced = mergedUser.longestStreak > (cloudUser.longestStreak ?? 0)
+        || mergedUser.historicalStreak > (cloudUser.historicalStreak ?? 0);
+      if (localIsNewer || streakAdvanced) syncUserProfile(mergedUser).catch(() => {});
     }
-    if (cloudPlan)   saveCurrentPlan(cloudPlan);
+    if (cloudPlan) {
+      const localState = loadAppState();
+      const localPlan = localState.currentPlan;
+      const cloudTime = cloudPlan.updatedAt ? new Date(cloudPlan.updatedAt).getTime() : 0;
+      const localTime = localPlan?.updatedAt ? new Date(localPlan.updatedAt).getTime() : 0;
+      if (localPlan && localTime > cloudTime) {
+        // Local device has newer, unsynced progress — push it up instead of discarding it
+        syncPlan(localPlan).catch(() => {});
+      } else {
+        saveCurrentPlan(cloudPlan);
+      }
+    }
     if (cloudPantry) savePantry(cloudPantry);
     // Only swap treats if cloud actually returned data — avoids wiping local
     // treats when Supabase is paused/unreachable and cloudTreats comes back null.
@@ -76,7 +101,10 @@ export default function Home() {
 
   const initAuth = useCallback(() => {
     // If local state already has a plan + user, show the app instantly while
-    // auth verifies in the background — avoids a full reload flash on resume.
+    // auth verifies — avoids a full reload flash on resume. Always still run
+    // bootstrap() in the background afterward: skipping it whenever local cache
+    // existed used to mean a device that was force-quit and reopened (or just
+    // never signed out) would never notice newer changes made on another device.
     const local = loadAppState();
     if (local.user && local.currentPlan) {
       setScreen('app');
@@ -84,7 +112,7 @@ export default function Home() {
     supabase.auth.getUser().then(({ data }) => {
       if (data.user) {
         setAuthUser(data.user);
-        if (!local.user || !local.currentPlan) bootstrap(data.user);
+        bootstrap(data.user);
       } else {
         setScreen('auth');
       }
