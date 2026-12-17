@@ -22,6 +22,7 @@ import {
 import { DEV_MODE } from '@/lib/devMode';
 import { isPrelaunchTester } from '@/lib/prelaunchGate';
 import { validatePassword } from '@/lib/validation';
+import { openCheckoutUrl, onCheckoutBrowserFinished } from '@/lib/browser';
 import { ENERGY_CONFIG } from './Mascot';
 import { Button } from './Button';
 import { Card } from './Card';
@@ -266,43 +267,55 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
     return () => { cleanup?.(); };
   }, []);
 
-  // Check for Stripe redirect success — query Stripe directly, no webhook timing dependency
+  // Query Stripe directly for the latest tier — no webhook timing dependency. Shared by
+  // the web redirect-back flow and the native in-app-browser-finished flow below, since
+  // only one of those two ever actually fires depending on platform.
+  const syncTierFromStripe = useCallback(async () => {
+    // The Supabase client may still be rehydrating its session from storage right
+    // after returning from checkout, so retry briefly instead of giving up on the
+    // first null (which would silently drop the tier sync even though checkout succeeded).
+    let authUser = (await supabase.auth.getUser()).data.user;
+    for (let attempt = 0; !authUser && attempt < 3; attempt++) {
+      await new Promise(r => setTimeout(r, 600));
+      authUser = (await supabase.auth.getUser()).data.user;
+    }
+    if (!authUser) return;
+
+    const res = await fetch('/api/stripe/sync-tier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: authUser.id }),
+    }).catch(() => null);
+    if (!res?.ok) return;
+
+    const { tier } = await res.json().catch(() => ({}));
+    if (!tier || tier === 'basic') return;
+
+    const state = loadAppState();
+    if (state.user) saveUserProfile({ ...state.user, subscriptionTier: tier });
+    window.dispatchEvent(new Event('treats-updated'));
+    setSubscriptionTier(tier as 'plus' | 'premium');
+    setSubscribedTier(tier as 'plus' | 'premium');
+    confetti({ particleCount: 80, spread: 80, origin: { x: 0.5, y: 0.45 }, colors: ['#3b82f6', '#8b5cf6', '#FFD700', '#22c55e', '#f97316'] });
+  }, []);
+
+  // Check for Stripe redirect success (web — the main page itself reloads with this param)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('upgrade') !== 'success') return;
     window.history.replaceState({}, '', window.location.pathname);
+    syncTierFromStripe();
+  }, [syncTierFromStripe]);
 
-    const syncTier = async () => {
-      // Returning from the Stripe redirect is effectively a cold page load — the
-      // Supabase client may still be rehydrating its session from storage, so retry
-      // briefly instead of giving up on the first null (which would silently drop
-      // the tier sync even though the checkout itself succeeded).
-      let authUser = (await supabase.auth.getUser()).data.user;
-      for (let attempt = 0; !authUser && attempt < 3; attempt++) {
-        await new Promise(r => setTimeout(r, 600));
-        authUser = (await supabase.auth.getUser()).data.user;
-      }
-      if (!authUser) return;
-
-      const res = await fetch('/api/stripe/sync-tier', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: authUser.id }),
-      }).catch(() => null);
-      if (!res?.ok) return;
-
-      const { tier } = await res.json().catch(() => ({}));
-      if (!tier || tier === 'basic') return;
-
-      const state = loadAppState();
-      if (state.user) saveUserProfile({ ...state.user, subscriptionTier: tier });
-      window.dispatchEvent(new Event('treats-updated'));
-      setSubscriptionTier(tier as 'plus' | 'premium');
-      setSubscribedTier(tier as 'plus' | 'premium');
-      confetti({ particleCount: 80, spread: 80, origin: { x: 0.5, y: 0.45 }, colors: ['#3b82f6', '#8b5cf6', '#FFD700', '#22c55e', '#f97316'] });
-    };
-    syncTier();
-  }, []);
+  // Native: checkout/portal open in an in-app browser sheet (see lib/browser.ts) instead
+  // of navigating the app's own WebView, so there's no page reload to catch the
+  // ?upgrade=success param above — re-check the tier once that sheet closes instead.
+  useEffect(() => {
+    return onCheckoutBrowserFinished(() => {
+      setCheckoutLoading(null);
+      syncTierFromStripe();
+    });
+  }, [syncTierFromStripe]);
 
   // Sync user stats to Supabase whenever a stat is incremented locally
   useEffect(() => {
@@ -578,7 +591,7 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
       return;
     }
     const { url } = await res.json();
-    if (url) window.location.href = url;
+    if (url) openCheckoutUrl(url);
     else setCheckoutLoading(null);
   };
 
@@ -593,7 +606,7 @@ export default function PlanView({ onReset, onSignOut, authUserEmail, authUserNa
       });
       if (!res.ok) throw new Error('Portal request failed');
       const { url } = await res.json();
-      if (url) window.location.href = url;
+      if (url) openCheckoutUrl(url);
       else throw new Error('No portal URL returned');
     } catch {
       showAccountToast('Could not open billing portal. Please try again.', false);
